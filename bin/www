@@ -22,6 +22,11 @@ app.set('port', port);
 
 var server = http.createServer(app);
 
+// Watch party: WebSocket endpoint /ws/party on the same server.
+const partyWss = require('../utils/party').attach(server);
+// Load-test logs (STRESS_LOG=1 in .env): resource usage every 5 s.
+require('../utils/stressLog').startMetrics(server, () => partyWss.clients.size);
+
 /**
  * Listen on provided port, on all network interfaces.
  */

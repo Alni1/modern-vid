@@ -262,7 +262,10 @@ svg .s { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
   content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--mv-accent);
 }
 .mv-settings :focus-visible { outline: 2px solid var(--mv-accent); outline-offset: 1px; }
-.mv-s-body { overflow-y: auto; padding: 6px 12px 12px; scrollbar-width: thin; scrollbar-color: var(--s-surface-2) transparent; }
+.mv-s-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 12px 12px; scrollbar-width: thin; scrollbar-color: var(--s-surface-2) transparent;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+}
 .mv-s-row { display: flex; align-items: center; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--s-line); }
 .mv-s-row:last-child { border-bottom: 0; }
 .mv-s-label { flex: 1; min-width: 0; }
@@ -366,7 +369,7 @@ svg .s { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 .mv-s-actions { justify-content: flex-end; gap: 6px; border-bottom: 0; margin-top: 4px; }
 
 /* layout editor (drag and drop) */
-.mv-le { display: grid; gap: 2px; margin-bottom: 4px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mv-le { position: relative; display: grid; gap: 2px; margin-bottom: 4px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .mv-le .mv-s-sub { margin: 10px 0 5px; }
 .mv-le-area {
   display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 42px; padding: 6px;
@@ -378,7 +381,7 @@ svg .s { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 .mv-le-chip {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px 5px 7px; font: inherit; font-size: 12px; font-weight: 600; color: inherit;
   background: rgba(var(--mv-panel-rgb), .9); border: 1px solid var(--s-line); border-radius: var(--s-r);
-  box-shadow: 0 1px 2px rgba(0,0,0,.25); cursor: grab; touch-action: none; transition: background .12s ease, transform .12s ease;
+  box-shadow: 0 1px 2px rgba(0,0,0,.25); cursor: grab; touch-action: pan-y; -webkit-touch-callout: none; transition: background .12s ease, transform .12s ease;
 }
 .mv-le-chip:hover { background: var(--s-surface-2); transform: translateY(-1px); }
 .mv-le-glyph { display: inline-grid; place-items: center; min-width: 16px; height: 16px; font-size: 10px; font-weight: 800; color: var(--mv-accent); }
@@ -386,12 +389,56 @@ svg .s { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: roun
 .mv-le-dragging { opacity: .25; }
 .mv-le-active, .mv-le-active * { cursor: grabbing !important; }
 .mv-le-ghost {
-  position: fixed; z-index: 10; pointer-events: none; transform: translate(-50%, -50%) rotate(-3deg) scale(1.05);
+  position: absolute; z-index: 10; pointer-events: none; transform: translate(-50%, -50%) rotate(-3deg) scale(1.05);
   background: var(--mv-accent); color: var(--mv-on-accent); border-color: transparent; box-shadow: 0 10px 24px rgba(0,0,0,.5);
 }
 .mv-le-ghost .mv-le-glyph { color: inherit; }
 .mv-le-placeholder { width: 3px; height: 28px; border-radius: 2px; background: var(--mv-accent); box-shadow: 0 0 8px var(--mv-accent); }
 .mv-le-empty { font-size: 12px; color: var(--s-muted); padding: 0 4px; }
+
+/* ---------------- touch screens ---------------- */
+.mv-le-armed { background: var(--mv-accent); color: var(--mv-on-accent); transform: scale(1.06); }
+:host([data-touch]) .mv-btn { min-width: 40px; min-height: 40px; }
+:host([data-touch]) .mv-bar { height: auto; min-height: 40px; }
+:host([data-touch]) .mv-volume-slider { display: none; }
+:host([data-touch]) .mv-progress { height: 26px; }
+:host([data-touch]) .mv-big-play { transition: opacity .25s ease; }
+:host([data-touch]) .mv-big-play:hover { transform: none; background: rgba(var(--mv-panel-rgb), var(--mv-panel-alpha)); }
+:host([data-touch][data-idle]) .mv-big-play { opacity: 0; pointer-events: none; }
+.mv-seek-hint {
+  position: absolute; top: 50%; z-index: 2; transform: translateY(-50%); padding: 10px 18px; border-radius: 999px;
+  background: rgba(0,0,0,.55); color: #fff; font-weight: 800; font-size: 15px; pointer-events: none; animation: mv-pop .15s ease-out;
+}
+.mv-seek-hint[data-side="back"] { left: 10%; }
+.mv-seek-hint[data-side="forward"] { right: 10%; }
+
+/* narrow players (phones in portrait): shorter labels, fewer buttons */
+@container (max-width: 520px) {
+  .mv-q-detail, .mv-t-chapter { display: none; }
+  .mv-bar { gap: 0; }
+  .mv-text-btn { min-width: 0; padding: 0 .35em; }
+  .mv-time { padding: 0 .35em; max-width: none; }
+}
+@container (max-width: 520px) {
+  :host([data-touch]) .mv-btn { min-width: 36px; }
+  /* phones: the volume is set with the device buttons, theater mode has no meaning */
+  :host([data-touch]) .mv-bar [data-control="volume"], :host([data-touch]) .mv-bar [data-control="theater"] { display: none; }
+}
+:host([data-touch]) .mv-bar [data-control="theater"] { display: none; }
+
+/* touch screens in full screen: the panel uses the whole height (more room to drag buttons) */
+:host([data-touch]:fullscreen) .mv-settings { top: 8px; bottom: 8px; right: 8px; max-height: none; width: min(440px, 60%); }
+
+/* settings as a bottom sheet on phones (the player itself is put over the whole screen) */
+:host([data-sheet]) video { height: 34%; }
+:host([data-sheet]) .mv-big-play { display: none; }
+:host([data-sheet]) .mv-controls { bottom: 66%; }
+:host([data-sheet]) .mv-settings {
+  top: 34%; left: 0; right: 0; bottom: 0; width: auto; max-height: none;
+  border-radius: 16px 16px 0 0; border-bottom: 0; background: rgba(var(--mv-panel-rgb), .97);
+  padding-bottom: env(safe-area-inset-bottom); font-size: 14px;
+}
+:host([data-sheet]) .mv-s-row { min-height: 46px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 1.5s !important; } }
 `;

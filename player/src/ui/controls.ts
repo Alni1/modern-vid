@@ -118,7 +118,14 @@ const time: ControlFactory = ({ ui }) => {
     update: (s) => {
       const chapter = ui?.chapterAt?.(s.currentTime);
       const text = `${formatTime(s.currentTime)} / ${formatTime(s.duration)}${chapter ? ` · ${chapter}` : ''}`;
-      if (el.textContent !== text) el.textContent = text;
+      if (el.textContent === text) return;
+      el.replaceChildren(`${formatTime(s.currentTime)} / ${formatTime(s.duration)}`);
+      if (chapter) {
+        const part = document.createElement('span');
+        part.className = 'mv-t-chapter'; // hidden in narrow players
+        part.textContent = ` · ${chapter}`;
+        el.append(part);
+      }
     },
   };
 };
@@ -237,7 +244,16 @@ const quality: ControlFactory = ({ core }) => {
     const current = levels[core.currentLevel];
     const auto = core.autoQuality;
     const text = auto ? `Auto${current ? ` · ${current.name}` : ''}` : current?.name ?? '';
-    if (m.btn.textContent !== text) m.btn.textContent = text;
+    if (m.btn.textContent !== text) {
+      // The current level of "Auto" is a separate part that narrow players hide.
+      m.btn.replaceChildren(auto ? 'Auto' : text);
+      if (auto && current) {
+        const detail = document.createElement('span');
+        detail.className = 'mv-q-detail';
+        detail.textContent = ` · ${current.name}`;
+        m.btn.append(detail);
+      }
+    }
     m.setItems([
       ...[...levels].reverse().map((l) => ({
         label: l.name,
@@ -261,7 +277,7 @@ const pip: ControlFactory = ({ core }) => {
 
 const fullscreen: ControlFactory = ({ core }) => {
   const el = button('mv-fullscreen', 'Full screen', icons.fullscreen);
-  if (!document.fullscreenEnabled) el.hidden = true;
+  if (!core.canFullscreen) el.hidden = true;
   el.addEventListener('click', () => void core.toggleFullscreen());
   return {
     el,

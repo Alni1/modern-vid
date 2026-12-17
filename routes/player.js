@@ -124,6 +124,8 @@ router.get('/:id', playerRateLimiter, optionalAuth, async (req, res) => {
     const chapters = (video.chapters || []).map((c) => ({ start: c.start, title: c.title, time: formatTime(c.start) }));
 
     res.render('player', {
+      // In a watch party the position comes from the party, not from the viewer's resume point.
+      inParty: typeof req.query.party === 'string' && /^[\w-]{4,32}$/.test(req.query.party),
       isModerator: isModerator(currentUser),
       reportReasons: REASONS,
       channelVideos,
@@ -163,11 +165,14 @@ router.get('/status/:id', async (req, res) => {
 });
 
 // Redirects the player to the original media file in the storage.
-router.get('/stream/:id', async (req, res) => {
+router.get('/stream/:id', optionalAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).send('Video not found');
-    const video = await VideoMeta.findById(req.params.id).select('storageKey').lean();
-    if (!video) return res.status(404).send('Video not found');
+    const video = await VideoMeta.findById(req.params.id).select('storageKey visibility user hiddenAt').lean();
+    // Private and hidden videos: the same answer as for a missing one, so the storage path is not revealed.
+    if (!video || !canWatch(req.user, video) || (video.hiddenAt && !canSeeHidden(req.user, video.user))) {
+      return res.status(404).send('Video not found');
+    }
     if (!video.storageKey) return res.status(410).send('This video was stored in the old storage and is no longer available');
     res.redirect(storage.getUrl(video.storageKey));
   } catch (err) {

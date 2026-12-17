@@ -15,7 +15,8 @@
     "test": "node scripts/run-tests.mjs",
     "make-admin": "node scripts/make-admin.js",
     "storage:setup": "node scripts/storage-setup.js",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "storage:migrate": "node scripts/storage-migrate.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1155.0",
@@ -39,7 +40,8 @@
     "morgan": "^1.12.1",
     "multer": "^2.0.0",
     "uuidv7": "^1.0.2",
-    "winston": "^3.17.0"
+    "winston": "^3.17.0",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

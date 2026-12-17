@@ -24,7 +24,8 @@ function createStorage() {
     case 's3':
       return new S3Storage({
         bucket: process.env.S3_BUCKET,
-        endpoint: process.env.S3_ENDPOINT,
+        // "s3.eu-central-003.backblazeb2.com" without a scheme is accepted as https://...
+        endpoint: process.env.S3_ENDPOINT && !/^https?:\/\//.test(process.env.S3_ENDPOINT) ? `https://${process.env.S3_ENDPOINT}` : process.env.S3_ENDPOINT,
         region: process.env.S3_REGION || 'auto',
         accessKeyId: process.env.S3_ACCESS_KEY_ID,
         secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,

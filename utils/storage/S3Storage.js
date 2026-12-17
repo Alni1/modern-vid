@@ -59,10 +59,24 @@ class S3Storage {
   async putFile(key, sourcePath, { move = false } = {}) {
     const k = S3Storage.clean(key);
     const { size } = await fsp.stat(sourcePath);
-    await this.client.send(new PutObjectCommand({
-      Bucket: this.bucket, Key: k, Body: fs.createReadStream(sourcePath), ContentLength: size,
-      ContentType: typeOf(k), CacheControl: isMutable(k) ? 'no-cache' : 'public, max-age=31536000, immutable',
-    }));
+    // A file stream cannot be re-sent by the SDK itself, so transient server errors
+    // (B2 answers "InternalError internal incident" from time to time) are retried here.
+    for (let attempt = 1; ; attempt++) {
+      const body = fs.createReadStream(sourcePath);
+      try {
+        await this.client.send(new PutObjectCommand({
+          Bucket: this.bucket, Key: k, Body: body, ContentLength: size,
+          ContentType: typeOf(k), CacheControl: isMutable(k) ? 'no-cache' : 'public, max-age=31536000, immutable',
+        }));
+        break;
+      } catch (err) {
+        body.destroy();
+        const status = err.$metadata && err.$metadata.httpStatusCode;
+        const transient = !status || status >= 500 || status === 429 || /InternalError|SlowDown|ServiceUnavailable|RequestTimeout|ECONNRESET|ETIMEDOUT|EPIPE/i.test(`${err.name} ${err.code}`);
+        if (!transient || attempt >= 4) throw err;
+        await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      }
+    }
     if (move) await fsp.unlink(sourcePath).catch(() => {});
     return k;
   }

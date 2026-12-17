@@ -5,7 +5,6 @@ const verifyToken = require('../middlewares/verifyToken');
 const VideoMeta = require('../schemas/VideoMeta');
 const User = require('../schemas/userSchema');
 const multer = require('multer');
-const path = require('path');
 const storage = require('../utils/storage');
 const { loadPreset } = require('./presets');
 const PlayerPreset = require('../schemas/PlayerPreset');
@@ -24,6 +23,12 @@ const { forget: forgetMediaVisibility } = require('../middlewares/privateMedia')
 const CATEGORIES = ['Education', 'Entertainment'];
 const { parseChapters, chaptersToText } = require('../utils/chapters');
 const { LANGUAGES } = require('../utils/subtitles');
+const { requireActiveUser } = require('../middlewares/roles');
+const { imageExt } = require('../utils/mediaCheck');
+const rateLimit = require('express-rate-limit');
+
+/** At most 10 avatar changes per hour from one address. */
+const avatarLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false });
 
 /** Validates the editable metadata of a video; returns { values } or { error, field }. */
 function videoFields(body) {
@@ -42,7 +47,7 @@ function videoFields(body) {
 const avatarStorage = multer.memoryStorage(); 
 const avatarUpload = multer({
   storage: avatarStorage,
-  limits: { fileSize: 5 * 1024 * 1024 } 
+  limits: { fileSize: 5 * 1024 * 1024 },
 });
 
 /** Removes the media files of a video from the storage (legacy Firebase files are skipped). */
@@ -115,16 +120,18 @@ router.get('/', verifyToken, async (req, res) => {
   }
 });
 
-router.post('/avatar', verifyToken, avatarUpload.single('avatar'), async (req, res) => {
+router.post('/avatar', avatarLimiter, requireActiveUser, avatarUpload.single('avatar'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).send('No file uploaded');
-    if (!req.file.mimetype.startsWith('image/')) return res.status(400).send('Only images are allowed');
+    // The type is taken from the file content: only JPEG, PNG and WebP (no SVG or HTML).
+    const ext = imageExt(req.file.buffer);
+    if (!ext) return res.status(400).send('Only JPEG, PNG or WebP images are allowed');
 
     const user = await User.findById(req.user._id).select('avatarUrl').lean();
     const oldKey = user && storage.keyFromUrl(user.avatarUrl);
 
     // A new key every time, so browsers do not show a cached old avatar.
-    const key = `avatars/${req.user._id}-${Date.now()}${path.extname(req.file.originalname).toLowerCase()}`;
+    const key = `avatars/${req.user._id}-${Date.now()}${ext}`;
     await storage.putBuffer(key, req.file.buffer);
     await User.findByIdAndUpdate(req.user._id, { avatarUrl: storage.getUrl(key) });
     if (oldKey) await storage.delete(oldKey).catch(() => {});

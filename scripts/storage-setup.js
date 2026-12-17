@@ -9,7 +9,7 @@ async function main() {
   const { S3_BUCKET: Bucket, S3_ENDPOINT, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = process.env;
   if (!Bucket || !S3_ACCESS_KEY_ID || !S3_SECRET_ACCESS_KEY) throw new Error('Fill S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY in .env first');
   const client = new S3Client({
-    region: S3_REGION || 'auto', endpoint: S3_ENDPOINT || undefined, forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false',
+    region: S3_REGION || 'auto', endpoint: S3_ENDPOINT ? (/^https?:\/\//.test(S3_ENDPOINT) ? S3_ENDPOINT : `https://${S3_ENDPOINT}`) : undefined, forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false',
     credentials: { accessKeyId: S3_ACCESS_KEY_ID, secretAccessKey: S3_SECRET_ACCESS_KEY },
     requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED',
   });

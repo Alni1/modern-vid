@@ -103,6 +103,7 @@ export function createLayoutEditor(value: LayoutValue, onChange: (next: LayoutVa
     text.textContent = name;
     c.append(glyph, text);
     c.addEventListener('pointerdown', (e) => startDrag(e, c, id));
+    c.addEventListener('contextmenu', (e) => e.preventDefault()); // long press on phones
     c.addEventListener('keydown', (e) => onKey(e, id, zone));
     return c;
   }
@@ -132,11 +133,30 @@ export function createLayoutEditor(value: LayoutValue, onChange: (next: LayoutVa
     const startX = e.clientX;
     const startY = e.clientY;
     let ghost: HTMLElement | null = null;
+    // Touch: a drag starts after a short hold, so a swipe over the chips still scrolls the panel.
+    const touch = e.pointerType === 'touch';
+    let armed = !touch;
+    let holdTimer = 0;
+    const blockScroll = (te: TouchEvent): void => { if (armed) te.preventDefault(); };
+    if (touch) {
+      source.addEventListener('touchmove', blockScroll, { passive: false });
+      holdTimer = window.setTimeout(() => {
+        armed = true;
+        source.classList.add('mv-le-armed');
+        try { source.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+        navigator.vibrate?.(12);
+      }, 260);
+    }
     const placeholder = document.createElement('span');
     placeholder.className = 'mv-le-placeholder';
     let target: { zone: Zone; index: number } | null = null;
 
     const move = (ev: PointerEvent): void => {
+      if (!armed) {
+        // Moved before the hold time: this is scrolling, not dragging.
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) cancel();
+        return;
+      }
       if (!ghost) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
         ghost = source.cloneNode(true) as HTMLElement;
@@ -148,8 +168,10 @@ export function createLayoutEditor(value: LayoutValue, onChange: (next: LayoutVa
         root.classList.add('mv-le-active');
       }
       ev.preventDefault();
-      ghost.style.left = `${ev.clientX}px`;
-      ghost.style.top = `${ev.clientY}px`;
+      // The ghost is positioned inside the editor (the player may be a containing block itself).
+      const box = root.getBoundingClientRect();
+      ghost.style.left = `${ev.clientX - box.left}px`;
+      ghost.style.top = `${ev.clientY - box.top}px`;
       target = locate(ev.clientX, ev.clientY, source);
       zoneEls.forEach((area, z) => area.classList.toggle('mv-le-over', target?.zone === z));
       if (target && !(target.zone === 'hidden' && REQUIRED.includes(id))) {
@@ -162,6 +184,9 @@ export function createLayoutEditor(value: LayoutValue, onChange: (next: LayoutVa
     };
 
     const end = (): void => {
+      window.clearTimeout(holdTimer);
+      source.removeEventListener('touchmove', blockScroll);
+      source.classList.remove('mv-le-armed');
       source.removeEventListener('pointermove', move);
       source.removeEventListener('pointerup', end);
       source.removeEventListener('pointercancel', cancel);
@@ -185,7 +210,7 @@ export function createLayoutEditor(value: LayoutValue, onChange: (next: LayoutVa
       end();
     };
 
-    source.setPointerCapture(e.pointerId);
+    if (!touch) source.setPointerCapture(e.pointerId);
     source.addEventListener('pointermove', move);
     source.addEventListener('pointerup', end);
     source.addEventListener('pointercancel', cancel);

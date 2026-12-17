@@ -107,6 +107,14 @@ export class MVPlayerElement extends HTMLElement {
   private loopA: number | null = null;
   private loopB: number | null = null;
   private lastCaptionLang: string | null = null;
+  /** Touch screen (phones, tablets): other gestures, settings as a sheet, no keyboard settings. */
+  private coarse = matchMedia('(pointer: coarse)');
+  private lastPointer = 'mouse';
+  private lastTap = { time: 0, x: 0 };
+  private tapWasIdle = false;
+  private seekHint: HTMLDivElement | null = null;
+  private seekHintTimer = 0;
+  private seekAccum = 0;
 
   constructor() {
     super();
@@ -136,6 +144,7 @@ export class MVPlayerElement extends HTMLElement {
   }
 
   disconnectedCallback(): void {
+    if (this.hasAttribute('data-sheet')) document.documentElement.style.overflow = '';
     window.clearTimeout(this.idleTimer);
     window.clearInterval(this.statsTimer);
     window.clearTimeout(this.toastTimer);
@@ -333,10 +342,12 @@ export class MVPlayerElement extends HTMLElement {
       set: (path, value) => this.updatePreset(withPath(this.getViewerPreset() as Record<string, unknown>, path, value) as ViewerPreset),
       replacePreset: (preset) => this.updatePreset(preset),
       onToggle: (open) => {
+        this.toggleSheet(open);
         if (this._core) this.render(this._core.state);
         if (open) this.wake();
-        else this.focus();
+        else if (!this.coarse.matches) this.focus();
       },
+      touch: () => this.coarse.matches,
     });
 
     this.shadow.append(style, this.video, this.captions.el, overlay, error, stats, toast, next, controls, this.settings.el);
@@ -396,29 +407,100 @@ export class MVPlayerElement extends HTMLElement {
       this.dispatchEvent(new CustomEvent('mv-ready', { detail: s }));
     });
 
+    overlay.addEventListener('pointerdown', (e) => {
+      this.lastPointer = e.pointerType;
+      // Remembered before the player wakes up on the same pointerdown: a tap on hidden controls shows them.
+      this.tapWasIdle = this.hasAttribute('data-idle');
+    });
     overlay.addEventListener('click', (e) => {
       if (this.settings.isOpen) {
         this.settings.close();
         return;
       }
-      if (e.target === overlay || e.target === this.els.bigPlay || this.els.bigPlay.contains(e.target as Node)) {
-        core.togglePlay();
+      const onBigPlay = e.target === this.els.bigPlay || this.els.bigPlay.contains(e.target as Node);
+      if (this.lastPointer === 'touch' && !onBigPlay) {
+        this.onTap(e);
+        return;
       }
+      if (e.target === overlay || onBigPlay) core.togglePlay();
     });
     overlay.addEventListener('dblclick', (e) => {
-      if (e.target === overlay) void core.toggleFullscreen();
+      if (e.target === overlay && this.lastPointer !== 'touch') void core.toggleFullscreen();
     });
     this.addEventListener('keydown', this.onKeyDown);
     this.addEventListener('pointermove', this.wake);
     this.addEventListener('pointerdown', this.wake);
     this.addEventListener('focusin', this.wake);
-    this.addEventListener('pointerleave', () => this.scheduleIdle(300));
+    // A finger lifted from the screen also "leaves" the player: only a mouse hides the controls early.
+    this.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') this.scheduleIdle(300); });
 
     const src = this.getAttribute('src');
     if (src) void this.loadSource(src).then(() => {
       if (this._config.behavior.autoplay) void core.play();
     });
+    const markTouch = (): void => { this.toggleAttribute('data-touch', this.coarse.matches); };
+    markTouch();
+    this.coarse.addEventListener('change', markTouch);
     this.render(core.state);
+  }
+
+  /**
+   * Touch gestures on the video: a tap shows or hides the controls (playback is toggled with the
+   * centre button, as in mobile players); a double tap on the left or right part seeks back or
+   * forward by the seek step (repeated taps add up).
+   */
+  private onTap(e: MouseEvent): void {
+    const core = this._core;
+    if (!core) return;
+    const now = performance.now();
+    const box = this.getBoundingClientRect();
+    const x = (e.clientX - box.left) / box.width;
+    const double = now - this.lastTap.time < 320 && Math.abs(x - this.lastTap.x) < 0.25;
+    this.lastTap = { time: now, x };
+    if ((double || this.seekAccum) && (x < 0.38 || x > 0.62) && core.state.duration) {
+      const step = this._config.behavior.seekStep * (x < 0.5 ? -1 : 1);
+      this.seekAccum = Math.sign(this.seekAccum) === Math.sign(step) ? this.seekAccum + step : step;
+      core.seekBy(step);
+      this.showSeekHint(x < 0.5 ? 'back' : 'forward', Math.abs(this.seekAccum));
+      return;
+    }
+    if (double) return;
+    if (this.tapWasIdle || core.video.paused) this.wake();
+    else {
+      window.clearTimeout(this.idleTimer);
+      this.setAttribute('data-idle', '');
+    }
+  }
+
+  private showSeekHint(side: 'back' | 'forward', seconds: number): void {
+    if (!this.seekHint) {
+      this.seekHint = document.createElement('div');
+      this.seekHint.className = 'mv-seek-hint';
+      this.shadow.append(this.seekHint);
+    }
+    this.seekHint.dataset.side = side;
+    this.seekHint.textContent = `${side === 'back' ? '−' : '+'}${seconds} s`;
+    this.seekHint.hidden = false;
+    window.clearTimeout(this.seekHintTimer);
+    this.seekHintTimer = window.setTimeout(() => {
+      if (this.seekHint) this.seekHint.hidden = true;
+      this.seekAccum = 0;
+    }, 700);
+  }
+
+  /**
+   * On a phone the settings open as a sheet over the whole screen (the player area is too small
+   * for the panel); in full screen the panel stays inside the player.
+   */
+  private toggleSheet(open: boolean): void {
+    const sheet = open && this.coarse.matches && !document.fullscreenElement && this.getBoundingClientRect().width < 700;
+    if (sheet === this.hasAttribute('data-sheet')) return;
+    this.toggleAttribute('data-sheet', sheet);
+    document.documentElement.style.overflow = sheet ? 'hidden' : '';
+    // Inline styles win over the page's own rules for <mv-player>.
+    const props: Array<[string, string]> = [['position', 'fixed'], ['inset', '0'], ['width', '100%'], ['height', '100%'],
+      ['max-width', 'none'], ['max-height', 'none'], ['margin', '0'], ['z-index', '2147483000'], ['aspect-ratio', 'auto'], ['border-radius', '0']];
+    props.forEach(([k, v]) => (sheet ? this.style.setProperty(k, v, 'important') : this.style.removeProperty(k)));
   }
 
   private async loadSource(url: string): Promise<void> {
@@ -543,9 +625,16 @@ export class MVPlayerElement extends HTMLElement {
   private render(s: PlaybackState): void {
     this.controls.forEach((c) => c.update(s));
     this.progress?.update(s);
-    const showBig = this._config.layout.centerPlay && s.paused && !s.waiting && !s.error;
+    // On touch screens the centre button also pauses (it fades out with the other controls).
+    const touch = this.coarse.matches;
+    const showBig = this._config.layout.centerPlay && !s.error && (touch ? !(s.waiting && !s.paused) : s.paused && !s.waiting);
     this.els.bigPlay.hidden = !showBig;
-    this.els.bigPlay.innerHTML = s.ended ? icons.replay : icons.play;
+    const icon = s.ended ? 'replay' : s.paused ? 'play' : 'pause';
+    if (this.els.bigPlay.dataset.icon !== icon) {
+      this.els.bigPlay.dataset.icon = icon;
+      this.els.bigPlay.innerHTML = icons[icon];
+      this.els.bigPlay.setAttribute('aria-label', icon === 'pause' ? 'Pause' : icon === 'replay' ? 'Replay' : 'Play');
+    }
     this.els.spinner.hidden = !(s.waiting && !s.paused);
     this.els.error.hidden = !s.error;
     if (s.error) this.els.error.textContent = `Unable to play this video. ${s.error}`;
@@ -673,10 +762,12 @@ export class MVPlayerElement extends HTMLElement {
     window.clearTimeout(this.idleTimer);
     const layout = this._config?.layout;
     if (!layout?.autoHide || !this._core || this._core.video.paused) return;
+    // On touch screens the controls stay a little longer (there is no pointer to hover them).
+    const wait = delay ?? (this.coarse.matches ? Math.max(layout.autoHideDelay, 3500) : layout.autoHideDelay);
     this.idleTimer = window.setTimeout(() => {
       const menuOpen = this.shadow.querySelector('.mv-menu:not([hidden]), .mv-settings:not([hidden])');
       if (!menuOpen && this._core && !this._core.video.paused) this.setAttribute('data-idle', '');
-    }, delay ?? layout.autoHideDelay);
+    }, wait);
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {

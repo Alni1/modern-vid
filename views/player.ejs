@@ -55,8 +55,8 @@
                    <% if (hlsUrl) { %>fallback-src="<%= progressiveUrl %>"<% } %>
                    <% if (video.thumbnailUrl) { %>poster="<%= video.thumbnailUrl %>"<% } %>
                    <% if (thumbnailsUrl) { %>thumbnails="<%= thumbnailsUrl %>"<% } %>
-                   resume-key="<%= video._id %>"
-                   <% if (nextVideo) { %>next-url="<%= nextVideo.url %>" next-title="<%= nextVideo.title || 'Untitled' %>"<% } %>
+                   <% if (!inParty) { %>resume-key="<%= video._id %>"<% } %>
+                   <% if (nextVideo && !inParty) { %>next-url="<%= nextVideo.url %>" next-title="<%= nextVideo.title || 'Untitled' %>"<% } %>
                    <% if (subtitles.length) { %>subtitles="<%= JSON.stringify(subtitles) %>"<% } %>
                    <% if (chapters.length) { %>chapters="<%= JSON.stringify(chapters.map(function (c) { return { start: c.start, title: c.title }; })) %>"<% } %>
                    <% if (authorTheme) { %>author-theme="<%= JSON.stringify(authorTheme) %>"<% } %>
@@ -98,6 +98,12 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h7M18 13v8M14 17h8"/></svg>
             Save
           </button>
+          <% if (me && hlsUrl) { %>
+            <button type="button" class="watch-pill" id="partyBtn" title="Watch this video in sync with friends and chat">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3 3 0 0 1 0 5M21 20a6 6 0 0 0-4-5.6"/></svg>
+              <span>Watch together</span>
+            </button>
+          <% } %>
           <button type="button" class="watch-pill" id="shareBtn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
             Copy link
@@ -259,5 +265,6 @@
   <% } %>
   <div class="site-toast" id="toast" role="status" hidden></div>
   <script src="/javascripts/watch.js" defer></script>
+  <script src="/javascripts/party.js" defer></script>
 </body>
 </html>

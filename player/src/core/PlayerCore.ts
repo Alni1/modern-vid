@@ -69,7 +69,13 @@ export class PlayerCore {
     this.bus.emit('error', this.lastError);
     this.bus.emit('state', this.state);
   };
-  private onFullscreenChange = (): void => this.bus.emit('state', this.state);
+  private onFullscreenChange = (): void => {
+    // Leaving full screen (also with the system back gesture) releases the orientation lock.
+    if (!document.fullscreenElement) {
+      try { screen.orientation?.unlock?.(); } catch { /* not locked */ }
+    }
+    this.bus.emit('state', this.state);
+  };
 
   constructor(video: HTMLVideoElement, fullscreenTarget: HTMLElement) {
     this.video = video;
@@ -205,10 +211,32 @@ export class PlayerCore {
     this.video.playbackRate = rate;
   }
 
+  /** Full screen is available: the Fullscreen API, or the native iPhone player (webkitEnterFullscreen). */
+  get canFullscreen(): boolean {
+    const v = this.video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+    return Boolean(document.fullscreenEnabled || typeof v.webkitEnterFullscreen === 'function');
+  }
+
   async toggleFullscreen(): Promise<void> {
+    const v = this.video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await this.fullscreenTarget.requestFullscreen();
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (!document.fullscreenEnabled && typeof v.webkitEnterFullscreen === 'function') {
+        // iPhone Safari: only the video element can go full screen (with the system controls);
+        // the system player turns with the device by itself.
+        v.webkitEnterFullscreen();
+        return;
+      }
+      await this.fullscreenTarget.requestFullscreen({ navigationUI: 'hide' });
+      // Phones: a landscape video turns the screen to landscape like native players do.
+      const landscape = !v.videoHeight || v.videoWidth >= v.videoHeight;
+      if (landscape && matchMedia('(pointer: coarse)').matches && orientation && typeof orientation.lock === 'function') {
+        await orientation.lock('landscape').catch(() => undefined);
+      }
     } catch (err) {
       console.warn('[MVPlayer] fullscreen failed', err);
     }

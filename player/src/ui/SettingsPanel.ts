@@ -17,6 +17,8 @@ export interface SettingsHost {
   replacePreset(preset: ViewerPreset): void;
   /** Called when the panel opens or closes. */
   onToggle(open: boolean): void;
+  /** Touch screen without a keyboard: key bindings and the preset text are not offered. */
+  touch?(): boolean;
 }
 
 type TabId = 'appearance' | 'controls' | 'playback' | 'subtitles' | 'quality' | 'hotkeys' | 'preset';
@@ -30,6 +32,9 @@ const TABS: Array<[TabId, string]> = [
   ['hotkeys', 'Keys'],
   ['preset', 'Preset'],
 ];
+
+/** Tabs that need a keyboard (key bindings, editing the preset as text): not shown on touch screens. */
+const TOUCH_HIDDEN: TabId[] = ['hotkeys', 'preset'];
 
 /** Settings group reset by "Reset section" on each tab. */
 const TAB_GROUP: Partial<Record<TabId, string>> = {
@@ -152,7 +157,10 @@ export class SettingsPanel {
   /** Re-renders the current tab (after structural changes, import or reset). */
   render(): void {
     if (!this.isOpen) return;
+    const touch = Boolean(this.host.touch?.());
+    if (touch && TOUCH_HIDDEN.includes(this.tab)) this.tab = 'appearance';
     this.tabButtons.forEach((b, id) => {
+      b.hidden = touch && TOUCH_HIDDEN.includes(id);
       b.setAttribute('aria-selected', String(id === this.tab));
       b.tabIndex = id === this.tab ? 0 : -1;
     });
@@ -223,7 +231,9 @@ export class SettingsPanel {
   private controlsTab(): HTMLElement[] {
     const layout = this.host.config().layout;
     const out: HTMLElement[] = [
-      el('p', 'mv-s-hint', 'Drag the buttons to arrange the control bar. Keyboard: ←/→ reorder, ↑/↓ move between zones.'),
+      el('p', 'mv-s-hint', this.host.touch?.()
+        ? 'Press and hold a button, then drag it to arrange the control bar or to the hidden pool.'
+        : 'Drag the buttons to arrange the control bar. Keyboard: ←/→ reorder, ↑/↓ move between zones.'),
       createLayoutEditor({ left: layout.left, right: layout.right }, (next, moved) => {
         this.host.set(['layout', 'left'], next.left);
         this.host.set(['layout', 'right'], next.right);

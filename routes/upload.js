@@ -15,6 +15,7 @@ const rateLimit = require('express-rate-limit');
 const { MAX_UPLOAD_BYTES, maxUploadText } = require('../utils/limits');
 const { VISIBILITY } = require('../utils/visibility');
 const { parseChapters } = require('../utils/chapters');
+const { videoProblem, videoExt } = require('../utils/mediaCheck');
 
 const router = express.Router();
 
@@ -39,8 +40,9 @@ const upload = multer({
     filename: (req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: MAX_SIZE },
+  // A first filter by the name and MIME type; the content is checked with ffprobe after the upload.
   fileFilter: (req, file, cb) => {
-    if (!file.mimetype.startsWith('video/')) return cb(new Error('Only video files are allowed'));
+    if (!file.mimetype.startsWith('video/') || !videoExt(file.originalname)) return cb(new Error('Only video files are allowed'));
     cb(null, true);
   },
 });
@@ -66,7 +68,8 @@ async function finishUpload(req, { videoId, sourceKey, size, mimetype, input }) 
     let duration = 0;
     try {
       const info = await read(probe);
-      if (!info.streams.some((s) => s.codec_type === 'video')) throw new Error('no video stream');
+      const problem = videoProblem(info); // pictures and playlists are rejected here
+      if (problem) throw new Error(problem);
       duration = Number(info.format.duration) || 0;
     } catch (probeErr) {
       const e = new Error('The file is not a valid video');
@@ -117,7 +120,7 @@ const failUpload = async (res, err, videoId) => {
   await storage.deletePrefix(`videos/${videoId}`).catch(() => {});
   if (err.status === 400) return res.status(400).json({ error: err.message, details: err.details });
   console.error('[UPLOAD] failed:', err);
-  res.status(500).json({ error: 'Failed to upload video', details: err.message });
+  res.status(500).json({ error: 'Failed to upload video' }); // details stay in the server log
 };
 
 // Upload through the server (local storage, or S3 with S3_DIRECT_UPLOAD=off).
@@ -140,7 +143,8 @@ router.post('/', uploadLimiter, requireActiveUser, (req, res, next) => {
     const sourceKey = `videos/${videoId}/source${ext}`;
     let video;
     try {
-      await probe(tempVideo);
+      const problem = videoProblem(await probe(tempVideo));
+      if (problem) return res.status(400).json({ error: 'The file is not a valid video', details: problem });
     } catch (probeErr) {
       return res.status(400).json({ error: 'The file is not a valid video', details: probeErr.message });
     }
@@ -201,7 +205,8 @@ router.post('/multipart', uploadLimiter, requireActiveUser, async (req, res, nex
     if (!type.startsWith('video/')) return res.status(400).json({ error: 'Only video files are allowed' });
     if (!Number.isFinite(size) || size <= 0) return res.status(400).json({ error: 'Empty file' });
     if (size > MAX_SIZE) return res.status(400).json({ error: `File too large. Max size is ${maxUploadText()}.` });
-    const ext = (path.extname(name).toLowerCase().match(/^\.[a-z0-9]{1,5}$/) || ['.mp4'])[0];
+    const ext = videoExt(name);
+    if (!ext) return res.status(400).json({ error: 'Only video files are allowed' });
     const videoId = randomUUID();
     const key = `videos/${videoId}/source${ext}`;
     const uploadId = await storage.createMultipart(key, type);

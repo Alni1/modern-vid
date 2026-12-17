@@ -1,6 +1,7 @@
 // Load .env before any module reads process.env (e.g. FFMPEG_PATH in the transcoder).
 require('dotenv').config();
 
+require('./utils/asyncErrors'); // errors of async routes go to the error handler
 var createError = require('http-errors');
 var express = require('express');
 var path = require('path');
@@ -35,6 +36,7 @@ const accountRouter = require('./routes/account');
 const moderation = require('./routes/moderation');
 const socialRouter = require('./routes/social');
 const library = require('./routes/library');
+const partyRouter = require('./routes/party');
 
 
 var usersRouter = require('./routes/users');
@@ -59,6 +61,26 @@ if (process.env.TRUST_PROXY) {
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'ejs');
 
+// Basic security headers: no MIME sniffing, no embedding of pages into foreign sites (clickjacking).
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  // Scripts only from the site itself (no inline scripts): an injected <script> would not run.
+  // Other resource types stay open: media and images come from the storage bucket, MSE uses blob: URLs.
+  res.setHeader('Content-Security-Policy', "script-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.disable('x-powered-by');
+// CSRF protection in addition to SameSite cookies: a changing request (POST, PUT, PATCH, DELETE)
+// sent by a page of another site carries a foreign Origin header and is refused.
+const { sameOrigin } = require('./utils/party');
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !req.headers.origin || sameOrigin(req)) return next();
+  res.status(403).json({ error: 'Cross-site request refused' });
+});
+
+app.use(require('./utils/stressLog').accessLog()); // only with STRESS_LOG=1
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -85,6 +107,7 @@ app.use('/api/reports', reportsRouter); // complaints about videos and comments
 app.use('/api/account', accountRouter); // display name, login and password of the signed-in user
 app.use('/api/moderation', moderation.api); // moderation API (moderators and administrators)
 app.use('/moderation', moderation.page); // moderation panel
+app.use('/api/party', partyRouter); // watch party rooms (sync runs over the WebSocket /ws/party)
 app.use('/api', socialRouter); // likes, subscriptions, playlists, subtitles
 app.use('/', library.router); // channel, subscriptions, playlists pages
 app.use('/logout', logoutRouter);
@@ -109,4 +132,7 @@ app.use(function(err, req, res, next) {
   res.render('error');
 });
 
-module.exports = app; // Export only the app instance
+// Last resort: an error outside a request (timer, event handler) is logged instead of stopping the server.
+process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
+
+module.exports = app; // Export only the app instance
